@@ -240,15 +240,21 @@ box 't3os feedback bug --area other --expected "a draft" --actual "on $(hostname
 
 echo "== power button"
 # The last check, because it turns the VM off. This is how Proxmox and Incus stop a VM.
-python3 - "$work/monitor" <<'PY'
+python3 - "$work/monitor" <<'PY' || fail "cannot press the power button"
 import socket, sys
 monitor = socket.socket(socket.AF_UNIX)
+monitor.settimeout(30)
 monitor.connect(sys.argv[1])
-monitor.recv(4096)
-monitor.sendall(b"system_powerdown\n")
-monitor.recv(4096)
+# Wait for the prompt after the command too. QEMU 8.2 can lose a command when the client leaves early.
+for command in (b"", b"system_powerdown\n"):
+    monitor.sendall(command)
+    text = b""
+    while not text.endswith(b"(qemu) "):
+        data = monitor.recv(4096)
+        assert data, "QEMU closed the monitor"
+        text += data
 PY
-deadline=$((SECONDS + 90))
+deadline=$((SECONDS + 180)) # as long as Proxmox waits
 while kill -0 $vm 2>/dev/null; do
   ((SECONDS < deadline)) || fail "the power button does not turn the VM off"
   sleep 1
